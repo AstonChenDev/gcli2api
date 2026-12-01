@@ -1662,16 +1662,14 @@ async def test_credential(
         if not project_id:
             raise HTTPException(status_code=400, detail="凭证中没有项目ID")
 
-        # 根据模式选择 API 端点和请求头
-        # 对于 geminicli 模式，使用两次测试：gemini-2.5-flash 和 gemini-3-flash-preview
-        # 对于 antigravity 模式，只使用 gemini-2.5-flash
-        test_model = "gemini-2.5-flash"
-
+        # 根据凭证模式选择测试模型、API 端点和请求头
         if mode == "antigravity":
+            test_model = "gemini-4-hydrogen-low"
             api_base_url = await get_antigravity_api_url()
             from src.api.antigravity import build_antigravity_headers
             headers = build_antigravity_headers(access_token)
         else:
+            test_model = "gemini-2.5-flash"
             api_base_url = await get_code_assist_endpoint()
             headers = {
                 "Authorization": f"Bearer {access_token}",
@@ -1679,7 +1677,6 @@ async def test_credential(
                 "User-Agent": GEMINICLI_USER_AGENT,
             }
 
-        # 第一次测试：使用 gemini-2.5-flash
         response = await post_async(
             url=f"{api_base_url}/v1internal:generateContent",
             json={
