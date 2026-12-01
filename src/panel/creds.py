@@ -905,7 +905,7 @@ async def get_credential_quota(
 @router.post("/test/{email}")
 async def test_credential(
     email: str,
-    model: str = Query("gemini-4-argon-medium", min_length=1, max_length=128),
+    model: str = Query("gemini-4-hydrogen-low", min_length=1, max_length=128),
     _token: str = Depends(verify_panel_token)
 ):
     """

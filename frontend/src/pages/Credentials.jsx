@@ -106,7 +106,7 @@ export default function Credentials() {
   const quotaRequests = useRef(new Map());
   const quotaController = useRef(new AbortController());
   const previousAutoQuotaEmails = useRef(new Set());
-  const [testModel, setTestModel] = useState("gemini-4-argon-medium");
+  const [testModel, setTestModel] = useState("gemini-4-hydrogen-low");
   const [batchProgress, setBatchProgress] = useState(null);
   const [testResults, setTestResults] = useState({});
   const stopBatch = useRef(false);
