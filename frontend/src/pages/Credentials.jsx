@@ -105,11 +105,53 @@ export default function Credentials() {
   const quotaRequests = useRef(new Map());
   const quotaController = useRef(new AbortController());
   const previousAutoQuotaEmails = useRef(new Set());
-  const [testModel, setTestModel] = useState("gemini-4-hydrogen-low");
+  const [testModel, setTestModel] = useState("");
+  const [savedTestModel, setSavedTestModel] = useState(null);
+  const [testModelLoading, setTestModelLoading] = useState(true);
+  const [testModelSaving, setTestModelSaving] = useState(false);
+  const [testModelFeedback, setTestModelFeedback] = useState(null);
+  const testModelBusy = testModelLoading || testModelSaving;
   const [batchProgress, setBatchProgress] = useState(null);
   const [testResults, setTestResults] = useState({});
   const stopBatch = useRef(false);
   const [batchRunning, setBatchRunning] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api.get("/creds/test-model", { signal: controller.signal })
+      .then(({ data }) => {
+        if (controller.signal.aborted) return;
+        setSavedTestModel(data.model);
+        setTestModel(data.model);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setTestModelFeedback({ error: true, text: "读取默认模型失败，可手动填写" });
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setTestModelLoading(false);
+      });
+    return () => controller.abort();
+  }, []);
+
+  const saveTestModel = async (event) => {
+    event.preventDefault();
+    const model = testModel.trim();
+    if (testModelBusy || batchRunning || !model || model === savedTestModel) return;
+    setTestModelSaving(true);
+    setTestModelFeedback(null);
+    try {
+      const { data } = await api.put("/creds/test-model", { model });
+      setSavedTestModel(data.model);
+      setTestModel(data.model);
+      setTestModelFeedback({ error: false, text: "默认模型已保存" });
+    } catch {
+      setTestModelFeedback({ error: true, text: "保存默认模型失败，请重试" });
+    } finally {
+      setTestModelSaving(false);
+    }
+  };
 
   useEffect(() => {
     quotaController.current = new AbortController();
@@ -252,6 +294,7 @@ export default function Credentials() {
   };
 
   const testCredential = async (email) => {
+    if (testModelBusy) return;
     if (!testModel.trim()) return showMessage("error", "请填写测试模型");
     const result = await runTest(email, testModel.trim());
     showMessage(result.status === 200 ? "success" : result.status === 429 ? "info" : "error",
@@ -260,7 +303,7 @@ export default function Credentials() {
   };
 
   const batchTest = async () => {
-    if (!selected.size || !testModel.trim() || batchRunning) return;
+    if (!selected.size || !testModel.trim() || testModelBusy || batchRunning) return;
     const queue = [...selected];
     const model = testModel.trim();
     let index = 0;
@@ -594,12 +637,30 @@ export default function Credentials() {
             全选本页
           </label>
           <span className="text-slate-500 text-xs">已选 {selected.size} 项</span>
-          <label className="flex items-center gap-2 text-xs text-slate-600">
-            测试模型
-            <input aria-label="测试模型" value={testModel} onChange={e => setTestModel(e.target.value)} disabled={batchRunning} className="input w-56 text-xs" maxLength={128} />
-          </label>
+          <form onSubmit={saveTestModel} className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+            <label className="flex items-center gap-2">
+              测试模型
+              <input
+                value={testModel}
+                onChange={e => { setTestModel(e.target.value); setTestModelFeedback(null); }}
+                disabled={testModelBusy || batchRunning}
+                placeholder={testModelLoading ? "正在读取…" : "输入模型 ID"}
+                className="input w-56 text-xs"
+                maxLength={128}
+              />
+            </label>
+            <button type="submit" disabled={testModelBusy || batchRunning || !testModel.trim() || testModel.trim() === savedTestModel}
+              className="btn btn-secondary text-xs px-3 py-1.5 disabled:opacity-40">
+              {testModelSaving ? "保存中…" : "保存默认"}
+            </button>
+            {testModelFeedback && (
+              <span role={testModelFeedback.error ? "alert" : "status"} className={testModelFeedback.error ? "text-red-700" : "text-emerald-700"}>
+                {testModelFeedback.text}
+              </span>
+            )}
+          </form>
           <div className="flex flex-wrap gap-2">
-            <button onClick={batchTest} disabled={!selected.size || !testModel.trim() || busyFiles.has("__batch__")} className="btn btn-primary text-xs px-3 py-1.5 disabled:opacity-40">批量测试</button>
+            <button onClick={batchTest} disabled={testModelBusy || !selected.size || !testModel.trim() || busyFiles.has("__batch__")} className="btn btn-primary text-xs px-3 py-1.5 disabled:opacity-40">批量测试</button>
             <button onClick={() => doBatchAction("refresh_models")} disabled={!selected.size || busyFiles.has("__batch__")} className="btn btn-secondary text-xs px-3 py-1.5 disabled:opacity-40">批量刷新模型</button>
             <button onClick={downloadSelected} disabled={!selected.size || busyFiles.has("__batch__")} className="btn btn-secondary text-xs px-3 py-1.5 disabled:opacity-40">导出选中</button>
             <button onClick={() => openClearCooldown([...selected])} disabled={!selected.size || busyFiles.has("__batch__")} className="btn btn-secondary text-xs px-3 py-1.5 disabled:opacity-40">批量清除 CD</button>
@@ -766,7 +827,8 @@ export default function Credentials() {
                       </button>
                       <button
                         onClick={() => testCredential(cred.email)}
-                        className="text-xs px-2 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center gap-1"
+                        disabled={testModelBusy}
+                        className="text-xs px-2 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center gap-1 disabled:opacity-40"
                         title="测试凭证"
                       >
                         <Zap size={13} /> 测试
@@ -940,7 +1002,8 @@ export default function Credentials() {
                     testCredential(errorModal.email);
                     setErrorModal(null);
                   }}
-                  className="btn btn-secondary text-sm"
+                  disabled={testModelBusy}
+                  className="btn btn-secondary text-sm disabled:opacity-40"
                 >
                   测试凭证
                 </button>

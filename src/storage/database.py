@@ -1183,8 +1183,12 @@ class Database:
             await self.write_config_values(session, {key: value})
         return True
 
-    async def get_config(self, key: str, default: Any = None) -> Any:
+    async def get_config(self, key: str, default: Any = None, *, fresh: bool = False) -> Any:
         self._ensure_initialized()
+        if fresh:
+            async with self.session() as session:
+                item = await session.get(ConfigItem, key)
+                return _load_json(item.value, item.value) if item is not None else default
         return self._config_cache.get(key, default)
 
     async def get_all_config(self) -> Dict[str, Any]:
