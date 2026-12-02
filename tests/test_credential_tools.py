@@ -115,6 +115,52 @@ class CredentialToolsTests(unittest.IsolatedAsyncioTestCase):
                 for call in self.db.update_credential_state.call_args_list:
                     self.assertNotIn("disabled", call.args[1])
 
+    async def test_saved_test_model_is_used_by_another_worker_and_allows_override(self):
+        upstream = httpx.Response(200, json={
+            "response": {"candidates": [{"content": {"parts": [{"text": "OK"}]}, "finishReason": "STOP"}]}
+        })
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"CREDENTIALS_DIR": directory, "POSTGRESQL_URI": ""}):
+            writer, reader = Database(), Database()
+            try:
+                await writer.initialize()
+                await writer.store_credential("a@example.invalid", self.rows["a@example.invalid"])
+                await reader.initialize()
+                with patch.object(creds, "get_database", AsyncMock(return_value=writer)):
+                    default = await self.client.get("/creds/test-model")
+                    self.assertEqual(default.json(), {"model": "gemini-4-hydrogen-low"})
+                    self.assertEqual(default.headers["cache-control"], "no-store")
+                    saved = await self.client.put("/creds/test-model", json={"model": " gemini-3.8-flash-tiered "})
+                    self.assertEqual(saved.status_code, 200)
+                    self.assertEqual(saved.json(), {"model": "gemini-3.8-flash-tiered"})
+
+                with patch.object(creds, "get_database", AsyncMock(return_value=reader)), patch.object(
+                    creds, "get_antigravity_api_url", AsyncMock(return_value="https://upstream.invalid")
+                ), patch.object(creds, "acquire_test_dispatch", AsyncMock(return_value=AsyncMock())), patch(
+                    "src.httpx_client.post_async", AsyncMock(return_value=upstream)
+                ) as send:
+                    readback = await self.client.get("/creds/test-model")
+                    self.assertEqual(readback.json(), saved.json())
+                    for query, model in (
+                        ({}, "gemini-3.8-flash-tiered"),
+                        ({"model": "another-model"}, "another-model"),
+                    ):
+                        response = await self.client.post("/creds/test/a@example.invalid", params=query)
+                        self.assertEqual(response.status_code, 200)
+                        self.assertEqual(send.call_args.kwargs["json"]["model"], model)
+            finally:
+                await reader.close()
+                await writer.close()
+
+    async def test_test_model_setting_rejects_invalid_and_unauthenticated_writes(self):
+        for invalid in (" ", "x" * 129, 42, None):
+            with self.subTest(model=invalid):
+                response = await self.client.put("/creds/test-model", json={"model": invalid})
+                self.assertEqual(response.status_code, 422)
+        self.app.dependency_overrides.clear()
+        response = await self.client.put("/creds/test-model", json={"model": "chosen-model"})
+        self.assertIn(response.status_code, [401, 403])
+        self.db.set_config.assert_not_awaited()
+
     async def test_expired_token_refreshes_using_real_signature_and_saves_iso(self):
         self.rows["a@example.invalid"]["expiry"] = "2020-01-01T00:00:00+00:00"
         async def refresh(instance):

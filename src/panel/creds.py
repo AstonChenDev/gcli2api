@@ -15,11 +15,11 @@ from contextlib import aclosing
 import httpx
 from anyio import CancelScope, create_task_group
 from urllib.parse import quote
-from typing import Any, Dict, List, Literal, Optional, Tuple
+from typing import Annotated, Any, Dict, List, Literal, Optional, Tuple
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, Response, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from log import log
 from src.credential_proxy import registered_email_for_import
@@ -64,6 +64,10 @@ from config import get_antigravity_api_url
 
 # 创建路由器
 router = APIRouter(prefix="/creds", tags=["credentials"])
+
+TEST_MODEL_CONFIG_KEY = "credential_test_model"
+DEFAULT_TEST_MODEL = "gemini-4-hydrogen-low"
+TEST_MODEL_MAX_LENGTH = 128
 
 
 class CredentialNoteRequest(BaseModel):
@@ -902,10 +906,34 @@ async def get_credential_quota(
         raise HTTPException(status_code=500, detail=f"获取额度失败: {str(e)}")
 
 
+class CredentialTestModel(BaseModel):
+    model: Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=TEST_MODEL_MAX_LENGTH)]
+
+
+async def _get_test_model(database) -> str:
+    value = await database.get_config(TEST_MODEL_CONFIG_KEY, fresh=True)
+    model = value.strip() if isinstance(value, str) else ""
+    return model if 0 < len(model) <= TEST_MODEL_MAX_LENGTH else DEFAULT_TEST_MODEL
+
+
+@router.get("/test-model")
+async def get_credential_test_model(_token: str = Depends(verify_panel_token)):
+    model = await _get_test_model(await get_database())
+    return JSONResponse({"model": model}, headers={"Cache-Control": "no-store"})
+
+
+@router.put("/test-model")
+async def save_credential_test_model(body: CredentialTestModel, _token: str = Depends(verify_panel_token)):
+    database = await get_database()
+    await database.set_config(TEST_MODEL_CONFIG_KEY, body.model)
+    return body
+
+
 @router.post("/test/{email}")
 async def test_credential(
     email: str,
-    model: str = Query("gemini-4-hydrogen-low", min_length=1, max_length=128),
+    model: str | None = Query(None, min_length=1, max_length=TEST_MODEL_MAX_LENGTH,
+                              description="省略时使用面板保存的默认测试模型"),
     _token: str = Depends(verify_panel_token)
 ):
     """
@@ -919,7 +947,7 @@ async def test_credential(
     lease = None
     try:
         database = await get_database()
-        test_model = model.strip()
+        test_model = await _get_test_model(database) if model is None else model.strip()
         if not test_model:
             raise HTTPException(status_code=422, detail="测试模型不能为空")
         waits = await database.get_dispatch_limit_waits(test_model, manual_email=email)
