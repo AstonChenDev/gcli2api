@@ -111,6 +111,7 @@ class CredentialToolsTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.status_code, code)
                 self.assertEqual(response.json()["status_code"], code)
                 self.assertEqual(post.call_args.kwargs["json"]["model"], "chosen-model")
+                self.assertEqual(post.call_args.kwargs["json"]["request"]["generationConfig"]["maxOutputTokens"], 512)
                 self.assertEqual(post.call_args.kwargs["timeout"], 30)
                 for call in self.db.update_credential_state.call_args_list:
                     self.assertNotIn("disabled", call.args[1])
