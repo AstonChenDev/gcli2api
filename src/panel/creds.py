@@ -985,7 +985,7 @@ async def test_credential(
                 "project": project_id,
                 "request": {
                     "contents": [{"role": "user", "parts": [{"text": "Reply OK."}]}],
-                    "generationConfig": {"maxOutputTokens": 8},
+                    "generationConfig": {"maxOutputTokens": 512},
                 }
             },
             headers=headers,
